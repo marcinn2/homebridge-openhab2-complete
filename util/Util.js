@@ -76,11 +76,10 @@ function dummyTransformation(val) {
     return val;
 }
 
-function msleep(n) {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, n);
-}
-function sleep(n) {
-    msleep(n*1000);
+function delay(ms) {
+    return new Promise(function (resolve) {
+        setTimeout(resolve, ms);
+    });
 }
 
-module.exports = {transformValue, getState, setState, dummyTransformation, sleep};
+module.exports = {transformValue, getState, setState, dummyTransformation, delay};

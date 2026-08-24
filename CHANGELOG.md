@@ -1,10 +1,67 @@
 # Changelog of homebridge-openhab2-complete
 ## Changelog
 
-### V1.3.6 (unreleased)
+### V1.4.0 (unreleased)
+
+**This release requires Node.js 22.12 or newer and Homebridge 2.2 or newer.**
+Homebridge 1.x and Node.js 20 are no longer supported — stay on `1.3.5` if you need them.
+
+#### Homebridge 2.x & dependencies
+* Replaced `Service.BatteryService` with `Service.Battery` to restore Homebridge 2.0 compatibility
+* Updated `eventsource` to v5 and `needle` to v3
+  * `eventsource` v5 is ESM-only and requires Node 22.12 or newer, which raises this plugin's
+    minimum Node version. Node 20 reached end-of-life on 2026-04-30. CommonJS `require()` of the
+    plugin is unaffected: Node 22.12+ resolves `require()` of ESM transparently
+  * `eventsource` v3+ is `fetch` based and rejects URLs carrying credentials, so basic auth for the
+    event subscription is now sent as an `Authorization` header. If you reach openHAB through a
+    reverse proxy matching on URL credentials, it has to accept the standard header instead
+  * The event subscription relies on `eventsource`'s built-in reconnect instead of restarting the
+    stream manually on every error
+* Removed the `sync-request` dependency entirely (see below), which also drops its unmaintained
+  dependency tree
+* **Dropped support for Homebridge 1.x.** `engines` now requires `homebridge ^2.2.0` and
+  `node >= 22.12`. Homebridge 2.2 or newer is verified on every CI run against Homebridge `2.2.0`,
+  `2.2.1` and the current release, using Homebridge's real `PlatformAccessory` class and the HAP
+  build each of those versions bundles
+
+#### No more blocking the Homebridge process
+* The plugin no longer performs *any* synchronous HTTP request. Previously an unresponsive openHAB
+  could freeze the entire Homebridge process — including every other plugin — indefinitely, with no
+  timeout and no way to recover short of a restart
+* Startup is now fully asynchronous. The busy-wait loop (which blocked the Node event loop via
+  `Atomics.wait`) has been replaced by ordinary async waiting, so Homebridge stays responsive while
+  the plugin waits for openHAB
+* The startup wait is capped instead of waiting forever: the plugin gives up after 150 attempts
+  (~5 minutes) by default and disables only itself, configurable via the new optional
+  `startupConnectRetries` platform setting
+* The fixed 10 second post-connect delay is now configurable via the new optional `startupDelay`
+  platform setting
+* All requests towards openHAB now have a 10 second timeout
+
+#### Fixes
+* Fixed openHAB API version detection permanently caching a failure: a single failed version lookup
+  (e.g. openHAB still booting) could silently subscribe openHAB 4/5 instances to the legacy event
+  topic, resulting in no state updates at all until a Homebridge restart
+* Fixed negative number states (e.g. `-5.5 °C`) bypassing state normalization
+* Fixed `batteryItemChargingStateInverted` being ignored for accessory groups
+* Fixed the Heater/Cooler combined heating+cooling state reporting the item name instead of an error,
+  and potentially invoking its callback more than once
+* Fixed expired cache entries being returned as if still valid, which also re-triggered a refresh on
+  every single read of a stale item
 * Hide unnecessary Heater Cooler modes (Thanks @Matsuo3rd)
 * Fix minTemp & maxTemp scaling (Thanks @Matsuo3rd)
 * Misc. fixes on humidifier / dehumidifier (Thanks @Matsuo3rd)
+* Demoted routine cache misses from `warn` to `debug` log level
+* Removed stray `- dev` suffix from the startup log banner
+
+#### Tooling
+* Added `config.schema.json`, so the plugin can be configured through the Homebridge UI instead of
+  raw JSON
+* Added a test suite (`npm test`) that runs the plugin end-to-end against a mock openHAB, plus
+  regression tests for the failure modes above and a Homebridge compatibility test that drives the
+  plugin through Homebridge's real `PlatformAccessory` class
+* Added GitHub Actions CI running the test suite on Node 22.12, 22, 24 and 26, and the compatibility
+  test against Homebridge 2.2.0, 2.2.1 and the current release
 
 ### V1.3.5
 * Removed `Faucet` and `Irrigation System` in favor of generic `Valve`

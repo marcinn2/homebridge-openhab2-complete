@@ -138,26 +138,29 @@ function _getHumidifierDehumidifierState(mode, humidifierItem, dehumidifierItem,
             break;
         case "humidifyDehumidify":
             this._log.debug(`Getting humidifier/dehumidifier state for ${this.name} [${humidifierItem} & ${dehumidifierItem}]`);
-            let dehumidifierState = this._openHAB.getStateSync(dehumidifierItem);
-            let humidifierState = this._openHAB.getStateSync(humidifierItem);
-            if (dehumidifierState instanceof Error) {
-                callback(dehumidifierState);
-            }
-            if (humidifierState instanceof Error) {
-                callback(humidifierState);
-            }
-
-            if (humidifierState === "OFF" && dehumidifierState === "OFF") {
-                callback(null, IDLE);
-            } else if (humidifierState === "ON" && dehumidifierState === "OFF") {
-                callback(null, HUMIDIFYING);
-            } else if (humidifierState === "OFF" && dehumidifierState === "ON") {
-                callback(null, DEHUMIDIFYING);
-            } else {
-                let msg = `Combination of humidifying state (${humidifierState}) and dehumidifying state (${dehumidifierState}) not allowed!`;
-                this._log.error(msg);
-                callback(new Error(msg));
-            }
+            getState.bind(this)(dehumidifierItem, null, function(dehumidifierError, dehumidifierState) {
+                if (dehumidifierError) {
+                    callback(dehumidifierError);
+                    return;
+                }
+                getState.bind(this)(humidifierItem, null, function(humidifierError, humidifierState) {
+                    if (humidifierError) {
+                        callback(humidifierError);
+                        return;
+                    }
+                    if (humidifierState === "OFF" && dehumidifierState === "OFF") {
+                        callback(null, IDLE);
+                    } else if (humidifierState === "ON" && dehumidifierState === "OFF") {
+                        callback(null, HUMIDIFYING);
+                    } else if (humidifierState === "OFF" && dehumidifierState === "ON") {
+                        callback(null, DEHUMIDIFYING);
+                    } else {
+                        let msg = `Combination of humidifying state (${humidifierState}) and dehumidifying state (${dehumidifierState}) not allowed!`;
+                        this._log.error(msg);
+                        callback(new Error(msg));
+                    }
+                }.bind(this));
+            }.bind(this));
             break;
         default:
             let msg = `Unable to get Dehumidifier/Humidifier state for mode ${this._mode}`;

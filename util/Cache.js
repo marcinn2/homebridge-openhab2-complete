@@ -33,7 +33,7 @@ class Cache extends EventEmitter {
     }
 
     del(key) {
-        this._data[key] = {};
+        delete this._data[key];
     }
 
     exists(key) {
@@ -51,8 +51,12 @@ class Cache extends EventEmitter {
             let thisData = this._data[key];
             if(thisData && Object.keys(thisData).length > 0) {
                 if(Cache._isExpired(thisData)) {
-                    this._log.debug(`Value for key ${key} is expired, emitting event`);
+                    // Evicting the entry before emitting, otherwise every read of a stale
+                    // entry re-emits 'expired' and triggers another refresh
+                    this._log.debug(`Value for key ${key} is expired, removing it and emitting event`);
+                    delete this._data[key];
                     this.emit('expired', key);
+                    return null;
                 }
                 this._log.debug(`Returning value (${thisData.value}) for key ${key} `);
                 return thisData.value;

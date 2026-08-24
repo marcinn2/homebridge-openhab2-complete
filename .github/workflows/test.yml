@@ -1,0 +1,41 @@
+name: Test
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    name: Node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # eventsource v5 requires Node 22.12+, and Node 20 is end-of-life
+        # (2026-04-30), so 22 is the lowest supported line.
+        node: ['22.12', 22, 24, 26]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm install
+      - run: npm test
+
+  homebridge-compat:
+    # Homebridge 2.2 is the supported minimum, so it is pinned explicitly here
+    # rather than relying on whatever "^2.2.0" happens to resolve to.
+    name: Homebridge ${{ matrix.homebridge }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        homebridge: ['2.2.0', '2.2.1', 'latest']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - run: npm install --no-save homebridge@${{ matrix.homebridge }}
+      - run: npm test

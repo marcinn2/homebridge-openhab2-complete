@@ -1,5 +1,5 @@
 const fs = require('fs');
-const {sleep} = require('./util/Util');
+const {delay} = require('./util/Util');
 
 const version = require('./package').version;
 const pluginName = require('./package').name;
@@ -72,41 +72,70 @@ const OpenHABComplete = class {
             }
         }.bind(this));
 
-        this._log.info(`Waiting for openHAB host (${config.host}) to come online...`);
-        let online = false;
-        while(!online) {
-            sleep(2);
-            this._log.debug(`Checking if openHAB host (${config.host}) is online...`);
-            online = this._platform.openHAB.isOnline();
-        }
-        sleep(10);
-        this._log.info(`openHAB host (${config.host}) is online, now syncing...`);
-        this._platform.openHAB.syncItemTypes();
+        // Number of times the plugin checks if openHAB is online during startup (one check
+        // every 2 seconds), before giving up and disabling itself for this Homebridge run
+        this._maxStartupRetries = OpenHABComplete._parsePositiveInt(config.startupConnectRetries, 150, this._log, 'startupConnectRetries');
+        // Grace period (in seconds) after openHAB's REST API came up, giving it time to
+        // finish loading all items before they are synced
+        this._startupDelay = OpenHABComplete._parsePositiveInt(config.startupDelay, 10, this._log, 'startupDelay');
 
-        this._log.info(`'OpenHAB2 - Complete Edition' plugin loaded - Version ${version} - dev`);
+        this._log.info(`'OpenHAB2 - Complete Edition' plugin loaded - Version ${version}`);
         this._log.info(`---`);
         api.on('didFinishLaunching', function() {
-            let _accessories = [];
-            const configuration = this._config.accessories;
-            this._log.info(`Loading accessories from configuration, this might take a while...`);
-            configuration.forEach(function(acc) {
-                let accessory = this.parseAccessoryConfiguration(acc, _accessories);
-                if(accessory !== undefined) {
-                    if(accessory instanceof Array) {
-                        _accessories = _accessories.concat(accessory);
-                    } else {
-                        _accessories.push(accessory);
-                    }
-                }
+            this._start().catch(function(e) {
+                this._log.error(`Unable to start the openHAB2-Complete platform: ${e.message}`);
             }.bind(this));
-            this._platform.openHAB.startSubscription();
-            this._platform.openHAB.syncItemValues();
-            for(let val of _accessories) {
-                    this._platform.api.registerPlatformAccessories(pluginName, platformName, [val.getAccessory()]);
-            }
-            this._log.info(`Finished loading ${_accessories.length} accessories from configuration`);
-            this._log.info(`---`);
         }.bind(this))
+    }
+
+    static _parsePositiveInt(value, defaultValue, log, name) {
+        if (value === undefined) {
+            return defaultValue;
+        }
+        const parsed = parseInt(value);
+        if (!isNaN(parsed) && parsed >= 0) {
+            return parsed;
+        }
+        log.warn(`Ignoring invalid ${name} value (${value}), using default of ${defaultValue}`);
+        return defaultValue;
+    }
+
+    async _start() {
+        const openHAB = this._platform.openHAB;
+        this._log.info(`Waiting for openHAB host (${this._config.host}) to come online...`);
+        let attempt = 0;
+        while(!(await openHAB.isOnline())) {
+            if(++attempt > this._maxStartupRetries) {
+                this._log.error(`openHAB host (${this._config.host}) not reachable after ${attempt} attempts, giving up! Restart homebridge or fix the connection to recover.`);
+                return;
+            }
+            this._log.debug(`openHAB host (${this._config.host}) not online yet, retrying in 2sec (attempt ${attempt}/${this._maxStartupRetries})...`);
+            await delay(2000);
+        }
+        this._log.info(`openHAB host (${this._config.host}) is online, now syncing...`);
+        await delay(this._startupDelay * 1000);
+        await openHAB.syncItemTypes();
+
+        let _accessories = [];
+        const configuration = this._config.accessories;
+        this._log.info(`Loading accessories from configuration, this might take a while...`);
+        configuration.forEach(function(acc) {
+            let accessory = this.parseAccessoryConfiguration(acc);
+            if(accessory !== undefined) {
+                if(accessory instanceof Array) {
+                    _accessories = _accessories.concat(accessory);
+                } else {
+                    _accessories.push(accessory);
+                }
+            }
+        }.bind(this));
+        await openHAB.startSubscription();
+        await openHAB.syncItemValues();
+        for(let val of _accessories) {
+                this._platform.api.registerPlatformAccessories(pluginName, platformName, [val.getAccessory()]);
+        }
+        this._log.info(`Finished loading ${_accessories.length} accessories from configuration`);
+        this._log.info(`---`);
     }
 
     /**
@@ -142,7 +171,7 @@ const OpenHABComplete = class {
                         groupAccessoryConfig[BATTERY_CONFIG.batteryItemInverted] = configuration[BATTERY_CONFIG.batteryItemInverted];
                         groupAccessoryConfig[BATTERY_CONFIG.batteryItemThreshold] = configuration[BATTERY_CONFIG.batteryItemThreshold];
                         groupAccessoryConfig[BATTERY_CONFIG.batteryItemChargingState] = configuration[BATTERY_CONFIG.batteryItemChargingState];
-                        groupAccessoryConfig[BATTERY_CONFIG.batteryItemChargingStateInverted] = configuration[BATTERY_CONFIG.batteryItemChargingState];
+                        groupAccessoryConfig[BATTERY_CONFIG.batteryItemChargingStateInverted] = configuration[BATTERY_CONFIG.batteryItemChargingStateInverted];
                     } else {
                         throw new Error(`Invalid configuration: Accessory name is undefined: ${JSON.stringify(configuration)}`);
                     }

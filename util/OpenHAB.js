@@ -1,8 +1,7 @@
 'use strict';
 
 const {URL} = require('url');
-const syncRequest = require('sync-request');
-const EventSource = require('eventsource');
+const {EventSource} = require('eventsource');
 const {Cache} = require('./Cache');
 var needle = require('needle');
 
@@ -10,6 +9,25 @@ var needle = require('needle');
 const valueCacheTTL = 30 * 60 * 1000;
 // Checking every minute, if item states from the cache need to be cleared
 const monitorInterval = 5 * 60 * 1000;
+// Timeouts for all requests towards openHAB, an unresponsive openHAB must not
+// leave HomeKit requests or the startup sequence hanging indefinitely
+const needleTimeouts = {
+    open_timeout: 10 * 1000,
+    response_timeout: 10 * 1000,
+    read_timeout: 10 * 1000
+};
+
+// needle parses JSON bodies automatically, but only if the content type is right,
+// so this normalizes whatever arrived into a parsed JSON structure
+function parseJSONBody(body) {
+    if (Buffer.isBuffer(body)) {
+        return JSON.parse(body.toString('utf8'));
+    }
+    if (typeof body === 'string') {
+        return JSON.parse(body);
+    }
+    return body;
+}
 
 class OpenHAB {
 
@@ -28,7 +46,7 @@ class OpenHAB {
         this._valueCache = new Cache(log, valueCacheTTL, monitorInterval);
 
         this._valueCache.on('expired', function (habItem) {
-            this._log.warn(`Item ${habItem}'s state was cleared from the cache, getting the current value`);
+            this._log.debug(`Item ${habItem}'s state was cleared from the cache, getting the current value`);
             this._getStateWithoutCache(habItem, function(error, value) {
                 if(error) {
                    this._log.error(`Unable to set new value for ${habItem}: ${error.message}`);
@@ -71,14 +89,14 @@ class OpenHAB {
         return url;
     }
 
-    isOnline() {
+    async isOnline() {
         let myURL = this._getURL(`/rest/items`);
         try {
-          const response = syncRequest('GET', myURL);
+          const response = await needle('get', myURL.href, null, needleTimeouts);
           this._log.debug(`Online request for openHAB (${myURL.public}) resulted in status code ${response.statusCode}`);
           return response.statusCode === 200;
         } catch (e) {
-          this._log.warn(`Unable to retrieve openHAB URL ${myURL.public}: ${e}`);
+          this._log.debug(`Unable to retrieve openHAB URL ${myURL.public}: ${e}`);
           return false;
         }
     }
@@ -89,7 +107,7 @@ class OpenHAB {
             this._log.debug(`Getting value for ${habItem} from the cache`);
             callback(null, cachedValue);
         } else {
-            this._log.warn(`Getting value for ${habItem} from openHAB, because no cached state exists`);
+            this._log.debug(`Getting value for ${habItem} from openHAB, because no cached state exists`);
             this._getStateWithoutCache(habItem, callback);
         }
     }
@@ -98,7 +116,8 @@ class OpenHAB {
         let myURL = this._getURL(`/rest/items/${habItem}/state`).href;
         this._log.debug(`Getting value for ${habItem} from openHAB`);
         needle.get(
-            myURL, 
+            myURL,
+            needleTimeouts,
             function (error, response, body) {
                 let returnedError = null;
                 let returnedValue = null;
@@ -110,7 +129,7 @@ class OpenHAB {
                     returnedError = new Error(`Unable to retrieve state`);
                 } else {
                     returnedValue = this._cleanOpenHABState(body);
-                    this._log.warn(`Caching value ${returnedValue} for ${habItem}`);
+                    this._log.debug(`Caching value ${returnedValue} for ${habItem}`);
                     this._valueCache.set(habItem, returnedValue);
                 }
 
@@ -119,26 +138,6 @@ class OpenHAB {
                 }
             }.bind(this)
         )
-    }
-
-    getStateSync(habItem) {
-        if(this._valueCache.get(habItem)) {
-            this._log.debug(`Getting value for ${habItem} from the cache`);
-            return this._valueCache.get(habItem);
-        } else {
-            this._log.warn(`Getting value for ${habItem} from openHAB, because no cached state exists`);
-            let myURL = this._getURL(`/rest/items/${habItem}/state`).href;
-            const response = syncRequest('GET', myURL);
-            if (response.statusCode === 404) {
-                return new Error(`Item does not exist!`);
-            } else if (!(response.body)) {
-                return new Error(`Unable to retrieve state`);
-            } else {
-                let value = this._cleanOpenHABState(response.body.toString('ASCII'));
-                this._valueCache.set(habItem, value);
-                return value;
-            }
-        }
     }
 
     sendCommand(habItem, command, callback) {
@@ -153,9 +152,9 @@ class OpenHAB {
             }
         }
         needle.post(
-            myURL, 
+            myURL,
             command,
-            plainTextHeader,
+            Object.assign({}, needleTimeouts, plainTextHeader),
             function(error, response) {
                 if(error) {
                     callback(error);
@@ -176,7 +175,7 @@ class OpenHAB {
             this._valueCache.del(habItem);
         }
         let myURL = this._getURL(`/rest/items/${habItem}/state`).href;
-        needle.put(myURL, state, function(error, response) {
+        needle.put(myURL, state, needleTimeouts, function(error, response) {
             if(error) {
                 callback(error);
             } else if (response.statusCode === 404) {
@@ -194,71 +193,77 @@ class OpenHAB {
         return this._typeCache.get(habItem);
     }
 
-    syncItemTypes() {
+    async syncItemTypes() {
         this._log.info(`Syncing all items & types from openHAB`);
         let myURL = this._getURL(`/rest/items`, `recursive=false&fields=name%2Ctype%2Ceditable`).href;
-        const response = syncRequest('GET', myURL);
+        const response = await needle('get', myURL, null, needleTimeouts);
         if (response.statusCode !== 200) {
-            return new Error(`Unable to get items: HTTP code ${response.statusCode}!`);
+            throw new Error(`Unable to get items: HTTP code ${response.statusCode}!`);
+        }
+        const items = parseJSONBody(response.body);
+        if(items.length > 0) {
+            this._log.debug(`Got array with ${items.length} item/s`);
+            items.forEach(function(item) {
+                let type = this._cleanOpenHABType(item.type);
+                this._log.debug(`Got item ${item.name} of type ${type}, adding to type cache`);
+                this._typeCache.set(item.name, type);
+            }.bind(this));
         } else {
-            const items = JSON.parse(response.body);
-            if(items.length > 0) {
-                this._log.debug(`Got array with ${items.length} item/s`);
-                items.forEach(function(item) {
-                    let type = this._cleanOpenHABType(item.type);
-                    this._log.debug(`Got item ${item.name} of type ${type}, adding to type cache`);
-                    this._typeCache.set(item.name, type);
-                }.bind(this));
-            } else {
-                this._log.error(`Received no items from openHAB, unable to sync states!`);
-            }
+            this._log.error(`Received no items from openHAB, unable to sync states!`);
         }
         this._log.debug(`Done syncing all items & types!`);
     }
 
-    syncItemValues() {
+    async syncItemValues() {
         this._log.info(`Syncing all item values from openHAB`);
         let myURL = this._getURL(`/rest/items`, `recursive=false&fields=name%2Cstate%2Ceditable`).href;
-        const response = syncRequest('GET', myURL);
+        const response = await needle('get', myURL, null, needleTimeouts);
         if (response.statusCode !== 200) {
-            return new Error(`Unable to get item values: HTTP code ${response.statusCode}!`);
+            throw new Error(`Unable to get item values: HTTP code ${response.statusCode}!`);
+        }
+        const items = parseJSONBody(response.body);
+        if(items.length > 0) {
+            this._log.debug(`Got array with ${items.length} item/s`);
+            items.forEach(function(item) {
+                if(this._subscriptions[item.name] !== undefined) {
+                    let state = this._cleanOpenHABState(item.state);
+                    this._log.debug(`Got item ${item.name} with value ${state}, adding to value cache`);
+                    this._valueCache.set(item.name, state);
+                } else {
+                    this._log.debug(`Got item ${item.name} with value ${item.state}, not adding to value cache, since it is not linked to homebridge!`);
+                }
+            }.bind(this));
         } else {
-            const items = JSON.parse(response.body);
-            if(items.length > 0) {
-                this._log.debug(`Got array with ${items.length} item/s`);
-                items.forEach(function(item) {
-                    if(this._subscriptions[item.name] !== undefined) {
-                        let state = this._cleanOpenHABState(item.state);
-                        this._log.debug(`Got item ${item.name} with value ${state}, adding to value cache`);
-                        this._valueCache.set(item.name, state);
-                    } else {
-                        this._log.debug(`Got item ${item.name} with value ${item.state}, not adding to value cache, since it is not linked to homebridge!`);
-                    }
-                }.bind(this));
-            } else {
-                this._log.error(`Received no items from openHAB, unable to sync states!`);
-            }
+            this._log.error(`Received no items from openHAB, unable to sync states!`);
         }
         this._log.debug(`Done syncing all items values!`)
     }
 
-    getOpenHABAPIVersion() {
+    async getOpenHABAPIVersion() {
         this._log.debug(`Trying to identify openHAB API Version for host (${this._hostname})...`);
         let myURL = this._getURL(`/rest/`);
-        const response = syncRequest('GET', myURL);
+        const response = await needle('get', myURL.href, null, needleTimeouts);
         if (response.statusCode !== 200) {
-            return new Error(`Unable to get openHAB API Version: HTTP code ${response.statusCode}!`);
-        } else {
-            const parsedBody = JSON.parse(response.body);
-            let version = parseInt(parsedBody.version);
-            this._log.debug(`openHAB API Version for host (${this._hostname}) is (${version}).`);
-            return version;
+            throw new Error(`Unable to get openHAB API Version: HTTP code ${response.statusCode}!`);
         }
+        const parsedBody = parseJSONBody(response.body);
+        let version = parseInt(parsedBody.version);
+        if (isNaN(version)) {
+            throw new Error(`Unable to parse openHAB API Version from '${parsedBody.version}'!`);
+        }
+        this._log.debug(`openHAB API Version for host (${this._hostname}) is (${version}).`);
+        return version;
     }
 
-    getItemsTopic() {
+    async getItemsTopic() {
         if (typeof this._apiVersion === 'undefined') {
-            this._apiVersion = this.getOpenHABAPIVersion(); 
+            try {
+                this._apiVersion = await this.getOpenHABAPIVersion();
+            } catch (e) {
+                // Not memoizing the failure, so the next call determines the version again
+                this._log.warn(`Unable to identify openHAB API version (${e.message}), assuming a current version for now`);
+                return 'openhab/items/*';
+            }
         }
         if(this._apiVersion >= 4) {
             return 'openhab/items/*';
@@ -276,15 +281,32 @@ class OpenHAB {
         this._subscriptions[habItem].push(callback);
     }
 
-    startSubscription() {
-        let myURL = this._getURL('/rest/events',`topics=${this.getItemsTopic()}`).href;
-        const CLOSED = 2;
+    async startSubscription() {
+        const itemsTopic = await this.getItemsTopic();
+        // eventsource is fetch based and refuses URLs carrying credentials, so basic
+        // auth has to be injected as a header on the underlying fetch instead
+        let myURL = this._getURL('/rest/events',`topics=${itemsTopic}`).public;
+        let eventSourceInit = {};
+        if (this._username && this._password) {
+            let authorization = `Basic ${Buffer.from(`${this._username}:${this._password}`).toString('base64')}`;
+            eventSourceInit.fetch = function (input, init) {
+                let headers = new Headers(init.headers);
+                headers.set('Authorization', authorization);
+                return fetch(input, {...init, headers: headers});
+            };
+        }
 
-        let source = new EventSource(myURL);
+        if(this._eventSource) {
+            this._log.debug(`Closing previous subscription service before reconnecting`);
+            this._eventSource.close();
+        }
+
+        let source = new EventSource(myURL, eventSourceInit);
+        this._eventSource = source;
         source.onmessage = function (eventPayload) {
             let eventData = JSON.parse(eventPayload.data);
             if (eventData.type === "ItemStateChangedEvent") {
-                let item = eventData.topic.replace(this.getItemsTopic().replace("*", ""), "").replace("/statechanged", "");
+                let item = eventData.topic.replace(itemsTopic.replace("*", ""), "").replace("/statechanged", "");
                 let value = this._cleanOpenHABState(JSON.parse(eventData.payload).value);
 
                 if(this._subscriptions[item] !== undefined) {
@@ -299,22 +321,23 @@ class OpenHAB {
             }
         }.bind(this);
         source.onerror = function (err) {
-            if (err.message) {
-                let msg;
-                if (err.status) {
-                    msg = `${err.status}: ${err.message}`;
-                } else {
-                    msg = err.message;
-                }
-                if (source.readyState === CLOSED || err.status === 404) {
-                    msg = `Subscription service closed, trying to reconnect in 1sec...`;
-                    setTimeout(function () {
-                        this._log.warn(`Trying to reconnect subscription service...`);
-                        source.close();
-                        this.startSubscription();
-                    }.bind(this), 1000);
-                }
-                this._log.error(msg);
+            let msg = err.code ? `${err.code}: ${err.message}` : err.message;
+            // eventsource retries transient failures on its own, only a stream it gave
+            // up on (readyState CLOSED) has to be restarted from here
+            if (source.readyState === EventSource.CLOSED) {
+                this._log.error(`Subscription service closed (${msg}), trying to reconnect in 1sec...`);
+                setTimeout(function () {
+                    if(this._eventSource !== source) {
+                        this._log.debug(`Subscription service was already restarted, skipping reconnect`);
+                        return;
+                    }
+                    this._log.warn(`Trying to reconnect subscription service...`);
+                    this.startSubscription().catch(function (e) {
+                        this._log.error(`Unable to restart subscription service: ${e.message}`);
+                    }.bind(this));
+                }.bind(this), 1000);
+            } else {
+                this._log.error(`Subscription service error, reconnecting automatically: ${msg}`);
             }
         }.bind(this);
     }
@@ -322,7 +345,7 @@ class OpenHAB {
     // This function is called before a value received from openHAB was passed to the cache or homebridge application
     _cleanOpenHABState(value) {
         // This checks if the value is a number (eventually followed by a unit) and extracts only the number
-        let matchedValue =  value.match(/^\d+((\.|,)\d*)*/i);
+        let matchedValue =  value.match(/^-?\d+((\.|,)\d*)*/i);
         if (matchedValue) {
             // This checks if the value is a number followed by a scientific exponent (e.g. `7E+1`), normalizing notation
             let exponentMatch = value.match(/E\+\d*/i);

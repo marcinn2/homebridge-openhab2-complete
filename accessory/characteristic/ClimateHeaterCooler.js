@@ -136,26 +136,29 @@ function _getHeaterCoolerState(mode, heatingItem, coolingItem, callback) {
             break;
         case "heatingCooling":
             this._log.debug(`Getting heating/cooling state for ${this.name} [${heatingItem} & ${coolingItem}]`);
-            let heatingState = this._openHAB.getStateSync(heatingItem);
-            let coolingState = this._openHAB.getStateSync(coolingItem);
-            if (heatingState instanceof Error) {
-                callback(heatingItem);
-            }
-            if (coolingState instanceof Error) {
-                callback(coolingState);
-            }
-
-            if (coolingState === "OFF" && heatingState === "OFF") {
-                callback(null, IDLE);
-            } else if (coolingState === "ON" && heatingState === "OFF") {
-                callback(null, COOLING);
-            } else if (coolingState === "OFF" && heatingState === "ON") {
-                callback(null, HEATING);
-            } else {
-                let msg = `Combination of heating state (${heatingState}) and cooling state (${coolingState}) not allowed!`;
-                this._log.error(msg);
-                callback(new Error(msg));
-            }
+            getState.bind(this)(heatingItem, null, function(heatingError, heatingState) {
+                if (heatingError) {
+                    callback(heatingError);
+                    return;
+                }
+                getState.bind(this)(coolingItem, null, function(coolingError, coolingState) {
+                    if (coolingError) {
+                        callback(coolingError);
+                        return;
+                    }
+                    if (coolingState === "OFF" && heatingState === "OFF") {
+                        callback(null, IDLE);
+                    } else if (coolingState === "ON" && heatingState === "OFF") {
+                        callback(null, COOLING);
+                    } else if (coolingState === "OFF" && heatingState === "ON") {
+                        callback(null, HEATING);
+                    } else {
+                        let msg = `Combination of heating state (${heatingState}) and cooling state (${coolingState}) not allowed!`;
+                        this._log.error(msg);
+                        callback(new Error(msg));
+                    }
+                }.bind(this));
+            }.bind(this));
             break;
         default:
             let msg = `Unable to get Heater/Cooler state for mode ${this._mode}`;

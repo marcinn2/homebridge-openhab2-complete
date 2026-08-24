@@ -1,8 +1,64 @@
-# Homebridge Plugin for OpenHAB2 - Complete Edition (works also with OpenHAB3!)
+# Homebridge Plugin for OpenHAB2 - Complete Edition (works with openHAB 2, 3, 4 and 5!)
 
 [![NPM](https://nodei.co/npm/homebridge-openhab2-complete.png)](https://nodei.co/npm/homebridge-openhab2-complete/)
 
-This [homebridge](https://github.com/nfarina/homebridge) plugin for [openHAB](https://www.openhab.org) fully supports all services offered by Apple's HomeKit Accessory Protocol (HAP), as far as it is feasible based on the item types offered by OpenHAB (see [below](#supported-hap-services) for the currently supported 32 accessories). In opposite to the existing [openHAB homebridge plugin](https://www.npmjs.com/package/homebridge-openhab2) or the native [openHAB Homekit Plugin](https://www.openhab.org/addons/integrations/homekit/), this plugin requires explicit declaration of accessories in the homebridge configuration and does not use openHAB's tagging system, which leads to a little more effort during configuration, but proves more reliable and functional in more complex installations. See [Comparisson](#comparison) below.
+This [homebridge](https://github.com/nfarina/homebridge) plugin for [openHAB](https://www.openhab.org) fully supports all services offered by Apple's HomeKit Accessory Protocol (HAP), as far as it is feasible based on the item types offered by OpenHAB (see [below](#supported-hap-services) for the currently supported 30 accessory types). In opposite to the existing [openHAB homebridge plugin](https://www.npmjs.com/package/homebridge-openhab2) or the native [openHAB Homekit Plugin](https://www.openhab.org/addons/integrations/homekit/), this plugin requires explicit declaration of accessories in the homebridge configuration and does not use openHAB's tagging system, which leads to a little more effort during configuration, but proves more reliable and functional in more complex installations.
+
+## Breaking changes in 1.4.0
+
+Version `1.4.0` raises the minimum runtime requirements. **Your `config.json` does not need to
+change** — the configuration format is identical and every existing accessory definition keeps
+working. Only the versions of Node.js and Homebridge you run it on are affected.
+
+| | 1.3.5 and earlier | From 1.4.0 |
+|---|---|---|
+| Node.js | `>= 10.15.0` | **`>= 22.12.0`** |
+| Homebridge | `>= 1.3.4` | **`>= 2.2.0`** — Homebridge 1.x is no longer supported |
+
+### Am I affected?
+
+Check both versions *before* upgrading:
+
+```
+node --version
+homebridge --version
+```
+
+* **Both meet the table above** → upgrade normally, there is nothing else to do.
+* **Either is lower** → **do not upgrade yet.** Stay on `1.3.5`, update Node.js and/or Homebridge
+  first, then upgrade this plugin. Installing `1.4.0` on an unsupported runtime will fail to load.
+
+To pin the previous release:
+
+```
+npm install -g homebridge-openhab2-complete@1.3.5
+```
+
+### Why the requirements moved
+
+* **Node.js:** Node 20 reached end-of-life on 2026-04-30. The event subscription is built on
+  `eventsource` v5, which is ESM-only and requires Node 22.12 or newer.
+* **Homebridge:** Homebridge 2.0 removed `Service.BatteryService`, which this plugin used. Homebridge
+  2.x also requires Node 22 or newer itself, so continuing to claim Homebridge 1.x support alongside
+  a Node 22.12 floor would have described an install that cannot exist — every Homebridge 1.x release
+  before `1.8.5` refuses to run on Node 22 at all.
+
+### Behaviour changes worth knowing about
+
+Neither of these needs a configuration change, but both are visible in day-to-day operation:
+
+1. **Basic auth is now sent as a request header.** Credentials for the event subscription
+   (`/rest/events`) travel as `Authorization: Basic ...` instead of being embedded in the URL as
+   `https://user:password@host/...`. Your `username`/`password` settings are unchanged. If you reach
+   openHAB through a reverse proxy that matched on credentials in the request URL, it now has to
+   accept the standard `Authorization` header instead.
+
+2. **The plugin no longer waits forever for openHAB.** Previously, an openHAB instance that was down
+   or unresponsive would block the *entire* Homebridge process — every other plugin included —
+   indefinitely, with no way to recover but a restart. The plugin now waits asynchronously and gives
+   up after `startupConnectRetries` attempts (~5 minutes by default), disabling only itself. See
+   [Startup behaviour](#startup-behaviour). If your openHAB regularly takes longer than that to boot,
+   raise `startupConnectRetries`.
 
 ## Preface
 ~~Since the native HomeKit integration of OpenHAB has significantly improved (still lacking some of the available Service of this plugin), I don't think there is much value in this plugin.~~
@@ -13,17 +69,66 @@ As part of my OpenHAB 3 migration I  updated the code to support OH3, finally pu
 
 To pull the Github version:
 ```
-npm install -g -f steilerDev/homebridge-openhab2-complete#master
+npm install -g -f marcinn2/homebridge-openhab2-complete#master
 ```
 
 ## Installation
 *Note: Please install [homebridge](https://www.npmjs.com/package/homebridge) first.*
 
+### Requirements
+
+| | Version |
+|---|---|
+| Node.js | **>= 22.12.0** |
+| Homebridge | **>= 2.2.0** |
+| openHAB | 2, 3, 4 or 5 |
+
+**Node.js 22.12 is a hard requirement.** The plugin's event subscription is built on `eventsource`
+v5, which is ESM-only and requires Node 22.12 or newer. Node 20 reached end-of-life on 2026-04-30
+and is no longer supported.
+
+**Homebridge 1.x is no longer supported.** This plugin requires Homebridge 2.2 or newer. Every
+release is tested against Homebridge `2.2.0`, `2.2.1` and the current release, using Homebridge's
+real `PlatformAccessory` class and the HAP build each of those versions bundles — see
+`test/homebridge-compat.js`.
+
+If you cannot meet these requirements yet, see [Breaking changes in 1.4.0](#breaking-changes-in-140).
+
 ```
 npm install -g homebridge-openhab2-complete
 ```
 
-Some people are experiencing dependency issues between homebridge's node version and the required node version for this project. My local setup is based on [oznu's homebridge docker container](https://github.com/oznu/docker-homebridge), where I never ran into any problems. In order to install the plugin in the docker, just add `npm install homebridge-openhab2-complete` to the `startup.sh` script inside the mapped docker volume.
+This plugin ships a `config.schema.json`, so it can be configured through the Homebridge UI instead
+of editing `config.json` by hand. Accessory groups and multi-item definitions are still easiest to
+manage in the UI's JSON editor.
+
+Some people are experiencing dependency issues between homebridge's node version and the required node version for this project. Running homebridge in the official [homebridge docker container](https://github.com/homebridge/docker-homebridge) (image `homebridge/homebridge`) avoids this, since it ships a supported Node.js version. To install the plugin in the container, either use the Homebridge UI's plugin screen, or add `npm install homebridge-openhab2-complete` to the startup script under *Settings → Startup & Environment*.
+
+*Note:* this container used to be published as `oznu/docker-homebridge` / `oznu/homebridge`. That image has not been updated since January 2023 and ships a Node.js version too old for this plugin — use `homebridge/homebridge` instead.
+
+### Startup behaviour
+
+On startup the plugin waits for openHAB's REST API to become reachable before it registers any
+accessory. Two things are worth knowing about this:
+
+* **Waiting no longer blocks Homebridge.** Earlier versions performed synchronous HTTP requests, which
+  froze the entire Homebridge process — including every other plugin — for as long as openHAB was
+  slow or unreachable. All communication with openHAB is asynchronous now, so Homebridge and your
+  other plugins stay responsive while this plugin is still waiting.
+* **The wait is capped.** If openHAB does not answer within `startupConnectRetries` attempts (one
+  every 2 seconds, 150 attempts / ~5 minutes by default), the plugin logs
+
+  ```
+  openHAB host (...) not reachable after ... attempts, giving up! Restart homebridge or fix the connection to recover.
+  ```
+
+  and disables *only itself* for this Homebridge run. Nothing else is affected. Fix the connection
+  and restart Homebridge to recover. If your openHAB instance regularly takes longer than 5 minutes
+  to boot, raise `startupConnectRetries`.
+
+Once openHAB responds, the plugin waits another `startupDelay` seconds (10 by default) before syncing
+items, giving openHAB time to finish loading them. Both settings are documented under
+[Configuration](#configuration).
 
 ## Configuration
 This is a platform plugin, that will register all accessories within the Bridge provided by homebridge. The following shows the general homebridge configuration (`config.json`), see the [Supported HAP Services below](#supported-hap-services), in order to get the detailed configuration for each service.
@@ -63,7 +168,15 @@ This is a platform plugin, that will register all accessories within the Bridge 
 * `port`: *(optional)* If not specified the default port of the specified `host` protocol is used
 * `username`: *(optional)* Username for HTTP(S) basic auth
 * `password`: *(optional)* Password for HTTP(S) basic auth
+* `startupConnectRetries`: *(optional)* Number of times the plugin checks if openHAB is reachable during startup (one check every 2 seconds), before it gives up and disables itself for this Homebridge run. Defaults to `150` (around 5 minutes). Increase this if your openHAB instance takes longer to boot than Homebridge
+* `startupDelay`: *(optional)* Grace period in seconds after openHAB's REST API becomes reachable, giving openHAB time to finish loading all items before they are synced. Defaults to `10`
 * `accessory`: An array of accessories exposed to HomeKit, see the next chapter for available services and their configurations
+
+*Note on basic auth:* the credentials for the event subscription (`/rest/events`) are now sent as an
+`Authorization: Basic ...` request header rather than being embedded in the URL as
+`https://user:password@host/...`. The configuration is unchanged, but if you reach openHAB through a
+reverse proxy that was matching on credentials in the request URL, it has to accept the standard
+`Authorization` header instead.
 
 Alternatively you can group accessories of the same `type` in a sub-array:
 ```json
@@ -1208,7 +1321,7 @@ Obviously the aim of this project is a full coverage of the HAP specification. D
 
 Due to the very limited documentation on homebridge plugin development I have not implemented a dynamic platform (there is only [this partly complete wiki entry](https://github.com/nfarina/homebridge/wiki/On-Programming-Dynamic-Platforms)). If anyone of you knows how to do it, please contact me directly!
 
-If you have feedback or suggestions how to better represent the services as openHAB Items, feel free to open an [issue](https://github.com/steilerDev/homebridge-openhab2-complete/issues).
+If you have feedback or suggestions how to better represent the services as openHAB Items, feel free to open an [issue](https://github.com/marcinn2/homebridge-openhab2-complete/issues).
 
 ### Contribute & Add new service/accessory
 If you would like to contribute just send me a pull request. In order to add a new service you have to modify/add the following parts:
@@ -1217,28 +1330,30 @@ If you would like to contribute just send me a pull request. In order to add a n
 3. Define `const type = "YourTypeName"` (this will be used inside `config.json` to identify an accessory of your type) and `function createAccessory(platform, config)` returning an instance of your Accessory.
 4. Finally expose `type` and `createAccessory` through `module.exports = {type, createAccessory}`
    
-My accessories are using centrally defined characteristics inside `./accessory/characteristic`. See `NumericSensor.js` for a simple characteristic implementation and `TemperatureSensor.js` for a simple accessory using this characteristic. This is not a requirement, but highly recommended. 
+My accessories are using centrally defined characteristics inside `./accessory/characteristic`. See `./accessory/characteristic/Numeric.js` for a simple characteristic implementation and `./accessory/TemperatureSensor.js` for a simple accessory using this characteristic. This is not a requirement, but highly recommended. 
+
+Characteristics must read item state asynchronously, through `getState`/`setState` from `./util/Util.js`. There is deliberately no synchronous way to read an item: blocking calls would stall the whole Homebridge process, not just this plugin.
+
+Run the test suite with `npm test`. It starts a mock openHAB, drives the plugin end-to-end against the same HAP implementation Homebridge 2.x uses, and runs regression tests for previously fixed failure modes. If you add an accessory type, adding it to the config in `./test/harness.js` is the cheapest way to get it covered.
 
 ### Connecting to HTTPS openHAB instances
 To connect to a server with a self-signed certificate, you have to add that certificate or your own Certificate Authority to NodeJS.
+
+*Note:* the event subscription now uses Node's built-in `fetch` rather than the `https` module.
+`NODE_EXTRA_CA_CERTS` is still honoured for it, so the setup described below is unchanged.
 
 When using Docker, this can be accomplished by putting the *.crt* file in a mounted directory (e.g. `/homebridge`) 
 and setting the Docker enviroment variable `NODE_EXTRA_CA_CERTS=/homebridge/ca.crt` (e.g. in `docker-compose.yml` under *environment*).
 
 Example `docker-compose.yml`:
 ```yml
-version: '2'
 services:
   homebridge:
-    image: oznu/homebridge:ubuntu
+    image: homebridge/homebridge:latest
     restart: always
     network_mode: host
     environment:
-      - PGID=1000
-      - PUID=1000
-      - HOMEBRIDGE_CONFIG_UI=1
-      - HOMEBRIDGE_CONFIG_UI_PORT=8581
-      - TZ=Berlin/Germany
+      - TZ=Europe/Berlin
       - NODE_EXTRA_CA_CERTS=/homebridge/CA.crt
     volumes:
       - ./data:/homebridge

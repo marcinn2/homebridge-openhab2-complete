@@ -1,0 +1,176 @@
+{
+  "pluginAlias": "openHAB2-Complete",
+  "pluginType": "platform",
+  "headerDisplay": "Connects openHAB items to HomeKit. The connection settings below cover the platform itself; every accessory additionally needs a per-type configuration — the available options for each accessory type are documented in the [README](https://github.com/marcinn2/homebridge-openhab2-complete#readme). All option values are strings, so keep numbers and booleans quoted (e.g. `\"true\"`, `\"20\"`). For grouped accessories (`type: \"group\"`) and multi-item definitions the JSON config editor is recommended.",
+  "footerDisplay": "See the [README](https://github.com/marcinn2/homebridge-openhab2-complete#readme) for the full documentation of every accessory type.",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "host": {
+        "title": "openHAB Host",
+        "type": "string",
+        "required": true,
+        "default": "http://192.168.0.100",
+        "description": "IP or hostname of the openHAB instance. The protocol prefix is optional and defaults to http://"
+      },
+      "port": {
+        "title": "Port",
+        "type": "string",
+        "description": "Optional port; if not set, the default port of the host's protocol is used"
+      },
+      "username": {
+        "title": "Username",
+        "type": "string",
+        "description": "Optional username for HTTP(S) basic auth"
+      },
+      "password": {
+        "title": "Password",
+        "type": "string",
+        "description": "Optional password for HTTP(S) basic auth"
+      },
+      "startupConnectRetries": {
+        "title": "Startup Connect Retries",
+        "type": "string",
+        "description": "How many times the plugin checks if openHAB is reachable during startup (one check every 2 seconds) before giving up. Default: 150 (~5 minutes)"
+      },
+      "startupDelay": {
+        "title": "Startup Delay",
+        "type": "string",
+        "description": "Grace period in seconds after openHAB's REST API comes up, giving it time to finish loading items before syncing. Default: 10"
+      },
+      "accessories": {
+        "title": "Accessories",
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "name": {
+              "title": "Name",
+              "type": "string",
+              "description": "Name shown in HomeKit. Renaming re-creates the accessory and loses its room/scene assignments"
+            },
+            "type": {
+              "title": "Type",
+              "type": "string",
+              "enum": [
+                "air",
+                "airpurifier",
+                "co",
+                "co2",
+                "contact",
+                "door",
+                "fan",
+                "filter",
+                "garage",
+                "group",
+                "heatercooler",
+                "humidifier",
+                "humidity",
+                "leak",
+                "light",
+                "lock",
+                "lux",
+                "microphone",
+                "motion",
+                "occupancy",
+                "outlet",
+                "security",
+                "slat",
+                "smoke",
+                "speaker",
+                "switch",
+                "temp",
+                "thermostat",
+                "valve",
+                "window",
+                "windowcovering"
+              ]
+            },
+            "item": {
+              "title": "Item",
+              "type": "string",
+              "description": "The openHAB item backing this accessory (most accessory types)"
+            },
+            "inverted": {
+              "title": "Inverted",
+              "type": "string",
+              "description": "Set to \"true\" if the item's state should be interpreted inverted"
+            },
+            "model": {
+              "title": "Model (groups only)",
+              "type": "string"
+            },
+            "items": {
+              "title": "Items (groups / multiple accessories of one type)",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            },
+            "batteryItem": {"type": "string", "description": "Switch/Contact/Number item representing the battery level"},
+            "batteryItemThreshold": {"type": "string", "description": "Battery warning threshold for Number batteryItems, default \"20\""},
+            "batteryItemInverted": {"type": "string"},
+            "batteryItemChargingState": {"type": "string"},
+            "batteryItemChargingStateInverted": {"type": "string"},
+            "stateItem": {"type": "string"},
+            "stateItemInverted": {"type": "string"},
+            "stateItemMultiplier": {"type": "string"},
+            "multiplier": {"type": "string"},
+            "itemRangeStart": {"type": "string"},
+            "itemRangeEnd": {"type": "string"},
+            "currentTempItem": {"type": "string"},
+            "targetTempItem": {"type": "string"},
+            "currentHumidityItem": {"type": "string"},
+            "targetHumidityItem": {"type": "string"},
+            "heatingItem": {"type": "string"},
+            "heatingItemInverted": {"type": "string"},
+            "coolingItem": {"type": "string"},
+            "coolingItemInverted": {"type": "string"},
+            "heatingThresholdTempItem": {"type": "string"},
+            "coolingThresholdTempItem": {"type": "string"},
+            "minTemp": {"type": "string"},
+            "maxTemp": {"type": "string"},
+            "minTempStep": {"type": "string"},
+            "tempUnit": {"type": "string"},
+            "humidifierItem": {"type": "string"},
+            "dehumidifierItem": {"type": "string"},
+            "humidifierThresholdItem": {"type": "string"},
+            "dehumidifierThresholdItem": {"type": "string"},
+            "waterLevelItem": {"type": "string"},
+            "purifyingItem": {"type": "string"},
+            "modeItem": {"type": "string"},
+            "modeItemCapability": {"type": "string"},
+            "manuMode": {"type": "string"},
+            "rotationSpeedItem": {"type": "string"},
+            "minFanSpeed": {"type": "string"},
+            "maxFanSpeed": {"type": "string"},
+            "minFanStep": {"type": "string"},
+            "swingItem": {"type": "string"},
+            "swingItemInverted": {"type": "string"},
+            "levelItem": {"type": "string"},
+            "volumeItem": {"type": "string"},
+            "muteItem": {"type": "string"},
+            "muteItemInverted": {"type": "string"},
+            "inUseItem": {"type": "string"},
+            "inUseItemInverted": {"type": "string"},
+            "durationItem": {"type": "string"},
+            "durationItemMax": {"type": "string"},
+            "valveType": {"type": "string"},
+            "obstructionItem": {"type": "string"},
+            "obstructionItemInverted": {"type": "string"},
+            "horizontalTiltItem": {"type": "string"},
+            "horizontalTiltItemRangeStart": {"type": "string"},
+            "horizontalTiltItemRangeEnd": {"type": "string"},
+            "verticalTiltItem": {"type": "string"},
+            "verticalTiltItemRangeStart": {"type": "string"},
+            "verticalTiltItemRangeEnd": {"type": "string"},
+            "slatType": {"type": "string"},
+            "sendOnOnlyWhenOff": {"type": "string"}
+          }
+        }
+      }
+    }
+  }
+}
