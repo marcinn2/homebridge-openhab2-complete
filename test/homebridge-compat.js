@@ -32,7 +32,18 @@ console.log(`Testing against Homebridge ${hbVersion}`);
 
 const homebridgeDir = path.dirname(require.resolve('homebridge'));
 const {PlatformAccessory} = require(path.join(homebridgeDir, 'platformAccessory.js'));
-const {APIEvent} = require('homebridge');
+// Deliberately NOT require('homebridge'): the package entry re-exports Matter
+// symbols, and @matter/main pulls @matter/nodejs as an *optional* dependency
+// that npm may legitimately skip (it does on some CI runners). Loading the
+// narrow dist/api.js avoids that, and the literal fallback keeps a missing or
+// relocated module from taking down the whole suite.
+let APIEvent;
+try {
+  ({APIEvent} = require(path.join(homebridgeDir, 'api.js')));
+} catch (e) {
+  console.log(`  note: could not load homebridge api.js (${e.message.split('\n')[0]}), using literal event name`);
+  APIEvent = {DID_FINISH_LAUNCHING: 'didFinishLaunching'};
+}
 
 // Resolve HAP the way homebridge itself resolves it. Homebridge pins an exact
 // @homebridge/hap-nodejs version, so the copy it uses is often *not* the one

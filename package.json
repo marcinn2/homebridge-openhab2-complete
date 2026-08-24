@@ -5,6 +5,15 @@
   "license": "GPLV3",
   "preferGlobal": true,
   "main": "index.js",
+  "files": [
+    "index.js",
+    "accessory/",
+    "util/",
+    "config.schema.json",
+    "CHANGELOG.md",
+    "LICENSE",
+    "README.md"
+  ],
   "author": {
     "email": "frank@steilerdev.de",
     "name": "Frank Steiler"
